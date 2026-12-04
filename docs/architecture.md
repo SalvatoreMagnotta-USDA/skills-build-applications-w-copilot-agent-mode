@@ -28,22 +28,54 @@ OctoFit Tracker is a three-tier application for a school fitness program. The st
 
 ## Implementation decisions
 
-Record your plan here before editing code.
+Implement in small, test-driven steps without introducing authentication or changing the tier boundaries.
 
-- Presentation tier decision:
-- Logic tier decision:
-- Data tier decision:
-- Activity tracking approach:
-- Team management approach:
-- Leaderboard approach:
-- Workout suggestions approach:
+- Presentation tier decision: Keep the existing React Router pages and Bootstrap presentation. Fetch typed API responses through `src/api/client.ts`, using relative `/api` paths. Each capability must display data plus accessible loading (`role="status"`), empty, and error (`role="alert"`) states.
+- Logic tier decision: Keep Express routes responsible for HTTP request/response handling and explicit service functions responsible for validation and business behavior. Return deliberate 4xx responses for invalid requests and missing resources; propagate unexpected failures through the existing error handler.
+- Data tier decision: Add required-field validation to the existing Mongoose schemas and retain ObjectId relationships between users, teams, and activities. Use the shared database configuration. Preserve stable, idempotent seed upserts, unrelated records, and reconciliation of a demo user's previous team membership.
+- Activity tracking approach: Validate `userId`, `teamId`, a nonempty activity type, and positive numeric minutes before writing. Check ID format and referenced user/team existence, then store `user`, `team`, `type`, and `minutes` with server-computed points and an occurrence timestamp. Use one point per minute initially, consistent with the demo fixtures. Return the created record with `201` and list persisted records through GET.
+- Team management approach: Require a name and mascot, default members to an empty array, and retain submitted member references. Validate supplied member IDs and references before persistence. Return `400` for a missing name, `201` for creation, and preserve names, mascots, and members in list responses.
+- Leaderboard approach: Aggregate activity points by team, resolve team names, sort totals highest first, and assign sequential 1-based ranks. Return entries containing `teamName`, `totalPoints`, and `rank`; break tied totals by team name for stable ordering.
+- Workout suggestions approach: Resolve the requested email to a user and return `404` when no user matches. Use that user's goal and recent activity patterns to prioritize matching workout focus, attaching an explanatory `reason` to each suggestion. Have the initial workouts page request suggestions for the seeded `mona@example.com` user, not an unscoped workout list.
+
+### Smallest safe implementation order
+
+1. Complete model validation and rerun data contracts, preserving the passing seed behavior.
+2. Implement team and activity services, including invalid-input handling and persistence, then run their API contracts.
+3. Implement leaderboard aggregation and personalized workout suggestions, then run the full API contracts.
+4. Connect each presentation page through the shared API client and implement its loading, empty, success, and error states.
+5. Run all contract tests and both builds before learner review, commit, and push.
 
 ## Test plan
 
-Record the commands you run and what each failure means.
+### Verified baseline (2026-12-04)
+
+The following commands were run before implementation:
+
+| Command | Result | Meaning |
+| --- | --- | --- |
+| `npm test --prefix octofit-tracker/backend` | 8 failed, 1 passed | Four data validation contracts and all four API contracts fail. The seed preservation/idempotency contract passes. |
+| `npm test --prefix octofit-tracker/frontend` | 15 failed | Presentation pages are placeholders without API data, the user-specific workout request, or loading, empty, and error states. |
+
+Data failures show that required fields are not enforced for users, teams, activities, and workouts. API failures currently stop at activity/team creation returning `501` instead of `400`, an empty leaderboard, and a workout suggestion without a reason. Later assertions in those tests, including malformed/missing references and unknown-user handling, still need verification after the first failures are fixed. These were assertion failures, not dependency or database startup failures.
+
+The backend integration tests use `mongodb-memory-server` for isolated test databases; do not point them at application data. The application itself continues to use MongoDB on port `27017`.
+
+### Validation commands
+
+Use the focused commands below during implementation. The separate data/API commands and both build commands have not yet been run as part of this baseline.
 
 - Data-tier command: `npm run test:data --prefix octofit-tracker/backend`
 - API command: `npm run test:api --prefix octofit-tracker/backend`
 - Frontend command: `npm test --prefix octofit-tracker/frontend`
 - Backend build command: `npm run build --prefix octofit-tracker/backend`
 - Frontend build command: `npm run build --prefix octofit-tracker/frontend`
+
+### Acceptance checks
+
+- Data: All four schemas reject missing required fields; team member arrays default correctly and retain references. Repeated seeding must preserve unrelated records, avoid duplicates, and reconcile moved demo users' memberships.
+- Activities and teams: Invalid input returns deliberate 4xx responses without writes. Valid POST requests return `201`, and subsequent GET responses preserve submitted fields and relationships. Activities include positive computed points and a valid timestamp.
+- Leaderboard: The fixture teams appear as Robocats with 35 points at rank 1 and Octocats with 25 points at rank 2.
+- Workouts: Mona receives an endurance suggestion, Hubot receives a strength suggestion, both include reasons, and an unknown email returns a deliberate 4xx.
+- Presentation: All four pages render API results and accessible loading, empty, and error states. The workouts request includes the seeded user's email.
+- Final gate: All 24 existing contract tests and both builds must pass. Add focused regression cases only for newly introduced or fixed behavior not already covered. Do not weaken assertions to make the baseline green.
